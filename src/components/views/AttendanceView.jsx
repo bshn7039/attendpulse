@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -59,7 +59,10 @@ export default function AttendanceView() {
   } = useAppStore();
 
   const currentSem = semesters.find((s) => s.id === activeSemesterId) || semesters[0];
-  const semSubjects = subjects.filter((s) => s.semesterId === currentSem.id);
+  const semSubjects = useMemo(
+    () => subjects.filter((s) => s.semesterId === currentSem.id),
+    [subjects, currentSem.id]
+  );
   const targetPct = currentSem.targetAttendancePct ?? settings.defaultTargetPct ?? 75;
 
   const [editing, setEditing] = useState(null);
@@ -67,27 +70,31 @@ export default function AttendanceView() {
   const [customDate, setCustomDate] = useState(getTodayIso());
   const [customStream, setCustomStream] = useState('theory');
 
+  const { computed, theoryAtt, theoryTot, practAtt, practTot } = useMemo(() => {
+    let tAtt = 0;
+    let tTot = 0;
+    let pAtt = 0;
+    let pTot = 0;
+
+    const list = semSubjects.map((sub) => {
+      const att = getSubjectAttendance(sub, logs, targetPct);
+      if (sub.hasLectures) {
+        tAtt += att.theory.attended;
+        tTot += att.theory.total;
+      }
+      if (sub.hasPracticals) {
+        pAtt += att.practical.attended;
+        pTot += att.practical.total;
+      }
+      return { sub, att };
+    });
+
+    return { computed: list, theoryAtt: tAtt, theoryTot: tTot, practAtt: pAtt, practTot: pTot };
+  }, [semSubjects, logs, targetPct]);
+
   if (currentSem.status !== 'active') {
     return <NotStartedCard semester={currentSem} />;
   }
-
-  let theoryAtt = 0;
-  let theoryTot = 0;
-  let practAtt = 0;
-  let practTot = 0;
-
-  const computed = semSubjects.map((sub) => {
-    const att = getSubjectAttendance(sub, logs, targetPct);
-    if (sub.hasLectures) {
-      theoryAtt += att.theory.attended;
-      theoryTot += att.theory.total;
-    }
-    if (sub.hasPracticals) {
-      practAtt += att.practical.attended;
-      practTot += att.practical.total;
-    }
-    return { sub, att };
-  });
 
   const combinedAtt = theoryAtt + practAtt;
   const combinedTot = theoryTot + practTot;

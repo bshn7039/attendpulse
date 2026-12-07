@@ -36,10 +36,42 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/__/],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-cache',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react-vendor', test: /node_modules[\\/](react|react-dom|zustand)/ },
+            { name: 'firebase-auth', test: /node_modules[\\/]@firebase[\\/]auth/ },
+            { name: 'firebase-firestore', test: /node_modules[\\/]@firebase[\\/]firestore/ },
+            { name: 'firebase-core', test: /node_modules[\\/](firebase|@firebase[\\/]app|@firebase[\\/]util|@firebase[\\/]component|@firebase[\\/]logger)/ },
+            { name: 'ui-icons', test: /node_modules[\\/]lucide-react/ },
+          ],
+        },
+      },
+    },
+  },
 });

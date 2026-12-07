@@ -2,7 +2,7 @@
   command = "npm run build"
   publish = "dist"
 
-# Allow Firebase Google OAuth popups to communicate cleanly with the opener window
+# Security headers + Google OAuth popup compatibility
 [[headers]]
   for = "/*"
   [headers.values]
@@ -10,6 +10,14 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "SAMEORIGIN"
     Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+
+# Never cache entry HTML, service worker, or PWA manifest
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
 
 [[headers]]
   for = "/sw.js"
@@ -20,6 +28,17 @@
   for = "/manifest.webmanifest"
   [headers.values]
     Cache-Control = "no-cache, no-store, must-revalidate"
+
+# Long-lived immutable caching for content-hashed Vite assets (saves bandwidth)
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
 
 # SPA fallback so auth redirects and deep links resolve cleanly
 [[redirects]]

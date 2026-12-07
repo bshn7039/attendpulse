@@ -11,6 +11,10 @@ import { getTodayIso } from '../utils/academicMath';
 
 const THEME_STORAGE_KEY = 'attendpulse_theme';
 const GUEST_MODE_KEY = 'attendpulse_guest_mode';
+const VALID_STREAMS = new Set(['theory', 'practical']);
+const VALID_STATUSES = new Set(['present', 'absent', 'cancelled']);
+const VALID_BATCHES = new Set(['ALL', 'D1', 'D2', 'D3']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 let syncTimer = null;
 let undoTimer = null;
@@ -22,15 +26,50 @@ function makeId(prefix = 'id') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function clampTargetPct(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 75;
+  return Math.min(95, Math.max(50, Math.round(num)));
+}
+
+function sanitizeLogs(logs) {
+  if (!Array.isArray(logs)) return [];
+  return logs
+    .slice(0, 5000)
+    .filter(
+      (l) =>
+        l &&
+        typeof l.id === 'string' &&
+        typeof l.subjectId === 'string' &&
+        VALID_STREAMS.has(l.stream) &&
+        VALID_STATUSES.has(l.status) &&
+        typeof l.date === 'string' &&
+        ISO_DATE_RE.test(l.date)
+    )
+    .map((l) => ({
+      id: l.id.slice(0, 48),
+      subjectId: l.subjectId.slice(0, 48),
+      stream: l.stream,
+      status: l.status,
+      date: l.date,
+      createdAt: Number.isFinite(Number(l.createdAt)) ? Number(l.createdAt) : Date.now(),
+    }));
+}
+
+function sanitizeSettings(rawSettings = {}) {
+  return {
+    defaultTargetPct: clampTargetPct(rawSettings.defaultTargetPct ?? 75),
+    batch: VALID_BATCHES.has(rawSettings.batch) ? rawSettings.batch : 'ALL',
+  };
+}
+
 function sanitizePayload(state) {
   return {
     activeSemesterId: state.activeSemesterId,
     semesters: state.semesters,
     subjects: state.subjects,
     logs: state.logs,
-    activityLog: state.activityLog || [],
-    timetable: state.timetable,
-    settings: state.settings,
+    settings: sanitizeSettings(state.settings),
     updatedAtMs: state.updatedAtMs || Date.now(),
   };
 }
@@ -47,7 +86,6 @@ export const useAppStore = create((set, get) => ({
   theme: window.localStorage.getItem(THEME_STORAGE_KEY) || 'midnight',
 
   ...createInitialAppState(),
-  activityLog: [],
   lastUndoAction: null,
 
   setTheme: (theme) => {
@@ -71,6 +109,10 @@ export const useAppStore = create((set, get) => ({
 
   exitGuestMode: () => {
     window.localStorage.removeItem(GUEST_MODE_KEY);
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+    }
     set({ isGuestMode: false, authUser: null });
   },
 
@@ -87,7 +129,24 @@ export const useAppStore = create((set, get) => ({
         set({ authUser: guestUser, authReady: true });
         await get().hydrateForUser(guestUser);
       } else {
-        set({ authUser: null, authReady: true, syncStatus: 'idle' });
+        if (syncTimer) {
+          clearTimeout(syncTimer);
+          syncTimer = null;
+        }
+        if (undoTimer) {
+          clearTimeout(undoTimer);
+          undoTimer = null;
+        }
+        set({
+          ...createInitialAppState(),
+          authUser: null,
+          authReady: true,
+          hydrating: false,
+          syncStatus: 'idle',
+          syncError: null,
+          lastSyncedAt: null,
+          lastUndoAction: null,
+        });
       }
       return;
     }
@@ -122,18 +181,12 @@ export const useAppStore = create((set, get) => ({
     const initial = localData || createInitialAppState();
     const initialSubjects = mergeHardcodedSem4Subjects(initial.subjects || []);
 
-    // Immediately unblock UI with local/default state; never stall on network
     set({
       activeSemesterId: initial.activeSemesterId || 'sem-4',
       semesters: initial.semesters || createInitialAppState().semesters,
       subjects: initialSubjects,
-      logs: initial.logs || [],
-      activityLog: initial.activityLog || [],
-      timetable: initial.timetable || [],
-      settings: {
-        ...createInitialAppState().settings,
-        ...(initial.settings || {}),
-      },
+      logs: sanitizeLogs(initial.logs),
+      settings: sanitizeSettings(initial.settings),
       updatedAtMs: initial.updatedAtMs || Date.now(),
       hydrating: false,
     });
@@ -147,32 +200,29 @@ export const useAppStore = create((set, get) => ({
       return;
     }
 
-    // Background cloud reconciliation
+    // Background cloud reconciliation (skips redundant writes when timestamps match)
     try {
       set({ syncStatus: 'syncing', syncError: null });
       const cloudData = await loadCloudUserData(uid);
       const localMs = localData?.updatedAtMs || 0;
       const cloudMs = cloudData?.updatedAtMs || 0;
 
-      if (cloudData && (!localData || cloudMs >= localMs)) {
+      if (cloudData && (!localData || cloudMs > localMs)) {
         const mergedSubjects = mergeHardcodedSem4Subjects(cloudData.subjects || []);
         const reconciled = {
           activeSemesterId: cloudData.activeSemesterId || 'sem-4',
           semesters: cloudData.semesters || createInitialAppState().semesters,
           subjects: mergedSubjects,
-          logs: cloudData.logs || [],
-          activityLog: cloudData.activityLog || [],
-          timetable: cloudData.timetable || [],
-          settings: {
-            ...createInitialAppState().settings,
-            ...(cloudData.settings || {}),
-          },
+          logs: sanitizeLogs(cloudData.logs),
+          settings: sanitizeSettings(cloudData.settings),
           updatedAtMs: cloudMs || Date.now(),
         };
         await writeLocalState(uid, reconciled);
         set({ ...reconciled, syncStatus: 'synced', lastSyncedAt: Date.now() });
-      } else {
+      } else if (!cloudData || localMs > cloudMs) {
         await saveCloudUserData(uid, sanitizePayload(get()));
+        set({ syncStatus: 'synced', lastSyncedAt: Date.now() });
+      } else {
         set({ syncStatus: 'synced', lastSyncedAt: Date.now() });
       }
     } catch (err) {
@@ -194,7 +244,9 @@ export const useAppStore = create((set, get) => ({
     if (state.authUser && !state.authUser.isGuest && isFirebaseConfigured) {
       if (syncTimer) clearTimeout(syncTimer);
       set({ syncStatus: 'syncing', syncError: null });
+      // Coalesce rapid taps (800ms) to cut Firestore write bandwidth; flushed immediately on tab hide
       syncTimer = setTimeout(async () => {
+        syncTimer = null;
         try {
           await saveCloudUserData(uid, payload);
           set({ syncStatus: 'synced', lastSyncedAt: Date.now(), syncError: null });
@@ -204,29 +256,24 @@ export const useAppStore = create((set, get) => ({
             syncError: err?.message || 'Sync delayed (saved locally)',
           });
         }
-      }, 150);
+      }, 800);
     }
   },
 
   recordEvent: (action, details) => {
     const state = get();
     const user = state.authUser;
+    if (!user || user.isGuest || !isFirebaseConfigured) return;
+
     const event = {
       id: makeId('evt'),
-      userId: user?.uid || 'guest',
-      userEmail: user?.email || null,
+      userId: user.uid,
+      userEmail: user.email || null,
       action,
       ...details,
       createdAt: Date.now(),
     };
-
-    set((s) => ({
-      activityLog: [event, ...(s.activityLog || [])].slice(0, 200),
-    }));
-
-    if (user && !user.isGuest && isFirebaseConfigured) {
-      logCloudAttendanceEvent(user.uid, event).catch(() => {});
-    }
+    logCloudAttendanceEvent(user.uid, event).catch(() => {});
   },
 
   forceCloudSync: async () => {
@@ -274,12 +321,15 @@ export const useAppStore = create((set, get) => ({
   },
 
   markAttendance: ({ subjectId, stream, status, date = getTodayIso() }) => {
+    if (!VALID_STREAMS.has(stream) || !VALID_STATUSES.has(status)) return;
+    const safeDate = ISO_DATE_RE.test(date) ? date : getTodayIso();
+
     const newLog = {
       id: makeId('log'),
       subjectId,
       stream,
       status,
-      date,
+      date: safeDate,
       createdAt: Date.now(),
     };
     const sub = get().subjects.find((s) => s.id === subjectId);
@@ -310,7 +360,7 @@ export const useAppStore = create((set, get) => ({
       subjectId,
       subjectCode: sub?.code || null,
       stream,
-      date,
+      date: safeDate,
     });
     get().persistState();
   },
@@ -360,6 +410,12 @@ export const useAppStore = create((set, get) => ({
   },
 
   setBaselineCounts: (subjectId, stream, desiredAttended, desiredTotal) => {
+    if (!VALID_STREAMS.has(stream)) return;
+    const rawAtt = Number(desiredAttended);
+    const rawTot = Number(desiredTotal);
+    const safeAttended = Number.isFinite(rawAtt) ? Math.max(0, Math.floor(rawAtt)) : 0;
+    const safeTotal = Number.isFinite(rawTot) ? Math.max(safeAttended, Math.floor(rawTot)) : safeAttended;
+
     const sub = get().subjects.find((s) => s.id === subjectId);
     set((state) => {
       const subLogs = state.logs.filter(
@@ -368,10 +424,10 @@ export const useAppStore = create((set, get) => ({
       const logAttended = subLogs.filter((l) => l.status === 'present').length;
       const logTotal = subLogs.length;
 
-      const baseAttended = Math.max(0, Number(desiredAttended) - logAttended);
-      const baseTotal = Math.max(baseAttended, Number(desiredTotal) - logTotal);
+      const baseAttended = Math.max(0, safeAttended - logAttended);
+      const baseTotal = Math.max(baseAttended, safeTotal - logTotal);
 
-      if (Number(desiredTotal) < logTotal || Number(desiredAttended) < logAttended) {
+      if (safeTotal < logTotal || safeAttended < logAttended) {
         const nextLogs = state.logs.filter((l) => !(l.subjectId === subjectId && l.stream === stream));
         return {
           logs: nextLogs,
@@ -380,10 +436,7 @@ export const useAppStore = create((set, get) => ({
             const key = stream === 'theory' ? 'initialTheory' : 'initialPractical';
             return {
               ...s,
-              [key]: {
-                attended: Math.max(0, Number(desiredAttended)),
-                total: Math.max(Number(desiredAttended), Number(desiredTotal)),
-              },
+              [key]: { attended: safeAttended, total: safeTotal },
             };
           }),
         };
@@ -405,15 +458,15 @@ export const useAppStore = create((set, get) => ({
       subjectId,
       subjectCode: sub?.code || null,
       stream,
-      desiredAttended: Number(desiredAttended),
-      desiredTotal: Number(desiredTotal),
+      desiredAttended: safeAttended,
+      desiredTotal: safeTotal,
     });
     get().persistState();
   },
 
   updateSettings: (patch) => {
     set((state) => ({
-      settings: { ...state.settings, ...patch },
+      settings: sanitizeSettings({ ...state.settings, ...patch }),
     }));
     get().persistState();
   },
@@ -422,24 +475,32 @@ export const useAppStore = create((set, get) => ({
     if (!rawData || !Array.isArray(rawData.semesters) || !Array.isArray(rawData.subjects)) {
       throw new Error('Invalid backup JSON file.');
     }
+    const validSemIds = new Set(['sem-3', 'sem-4', 'sem-5', 'sem-6', 'sem-7', 'sem-8']);
+    const defaultSems = createInitialAppState().semesters;
+    const sanitizedSems = defaultSems.map((def) => {
+      const match = rawData.semesters.find((s) => s && s.id === def.id);
+      if (!match) return def;
+      const allowedStatuses = new Set(['active', 'ended', 'locked']);
+      return {
+        ...def,
+        status: allowedStatuses.has(match.status) ? match.status : def.status,
+        targetAttendancePct: clampTargetPct(match.targetAttendancePct ?? def.targetAttendancePct),
+      };
+    });
+
     set({
-      activeSemesterId: rawData.activeSemesterId || 'sem-4',
-      semesters: rawData.semesters,
+      activeSemesterId: validSemIds.has(rawData.activeSemesterId) ? rawData.activeSemesterId : 'sem-4',
+      semesters: sanitizedSems,
       subjects: mergeHardcodedSem4Subjects(rawData.subjects),
-      logs: Array.isArray(rawData.logs) ? rawData.logs : [],
-      activityLog: Array.isArray(rawData.activityLog) ? rawData.activityLog : [],
-      timetable: Array.isArray(rawData.timetable) ? rawData.timetable : [],
-      settings: {
-        ...createInitialAppState().settings,
-        ...(rawData.settings || {}),
-      },
+      logs: sanitizeLogs(rawData.logs),
+      settings: sanitizeSettings(rawData.settings),
     });
     get().persistState();
   },
 
   resetAppData: () => {
     const fresh = createInitialAppState();
-    set({ ...fresh, activityLog: [], lastUndoAction: null });
+    set({ ...fresh, lastUndoAction: null });
     get().recordEvent('reset', {});
     get().persistState();
   },

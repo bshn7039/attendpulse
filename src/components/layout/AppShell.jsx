@@ -341,7 +341,16 @@ export default function AppShell({ activeTab, onChangeTab, showAccount, onToggle
                   min="50"
                   max="95"
                   value={settings.defaultTargetPct}
-                  onChange={(e) => updateSettings({ defaultTargetPct: Number(e.target.value || 75) })}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') return;
+                    updateSettings({ defaultTargetPct: Number(raw) });
+                  }}
+                  onBlur={(e) =>
+                    updateSettings({
+                      defaultTargetPct: Math.min(95, Math.max(50, Number(e.target.value) || 75)),
+                    })
+                  }
                   className="surface-input w-full rounded-xl px-3 py-2 text-sm font-mono-num"
                 />
               </div>
