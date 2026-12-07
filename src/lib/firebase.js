@@ -278,13 +278,43 @@ export function subscribeToAuth(callback) {
     callback(null);
     return () => {};
   }
-  return onAuthStateChanged(auth, callback);
+
+  let resolved = false;
+  const fallbackTimer = setTimeout(() => {
+    if (!resolved) {
+      resolved = true;
+      callback(auth.currentUser || null);
+    }
+  }, 2500);
+
+  const unsubscribe = onAuthStateChanged(
+    auth,
+    (user) => {
+      resolved = true;
+      clearTimeout(fallbackTimer);
+      callback(user);
+    },
+    (err) => {
+      console.error('Auth state listener error:', err);
+      resolved = true;
+      clearTimeout(fallbackTimer);
+      callback(auth.currentUser || null);
+    }
+  );
+
+  return () => {
+    clearTimeout(fallbackTimer);
+    unsubscribe();
+  };
 }
 
 export async function loadCloudUserData(uid) {
   if (!isFirebaseConfigured || !db || !uid) return null;
   const ref = doc(db, 'users', uid, 'app', 'state');
-  const snap = await getDoc(ref);
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error('Cloud fetch timed out')), 4500)
+  );
+  const snap = await Promise.race([getDoc(ref), timeoutPromise]);
   return snap.exists() ? snap.data() : null;
 }
 

@@ -102,64 +102,85 @@ export const useAppStore = create((set, get) => ({
   },
 
   hydrateForUser: async (user) => {
-    if (!user?.uid) return;
-    set({ hydrating: true });
+    if (!user?.uid) {
+      set({ hydrating: false });
+      return;
+    }
+
     const uid = user.uid;
+    let localData = null;
 
-    const localData = await readLocalState(uid);
-    let chosen = localData;
-
-    if (!user.isGuest && isFirebaseConfigured) {
-      try {
-        set({ syncStatus: 'syncing', syncError: null });
-        const cloudData = await loadCloudUserData(uid);
-        if (cloudData && (!localData || (cloudData.updatedAtMs || 0) >= (localData.updatedAtMs || 0))) {
-          chosen = cloudData;
-          await writeLocalState(uid, cloudData);
-        } else if (localData && (!cloudData || (localData.updatedAtMs || 0) > (cloudData.updatedAtMs || 0))) {
-          await saveCloudUserData(uid, sanitizePayload(localData));
-        }
-        set({ syncStatus: 'synced', lastSyncedAt: Date.now() });
-      } catch (err) {
-        set({
-          syncStatus: navigator.onLine ? 'error' : 'offline',
-          syncError: err?.message || 'Cloud sync paused',
-        });
+    try {
+      localData = await readLocalState(uid);
+      if (!localData && !user.isGuest) {
+        localData = await readLocalState('guest');
       }
-    } else {
-      set({ syncStatus: 'offline' });
+    } catch {
+      localData = null;
     }
 
-    if (!chosen) {
-      const guestFallback = !user.isGuest ? await readLocalState('guest') : null;
-      chosen = guestFallback || createInitialAppState();
-      await writeLocalState(uid, chosen);
-      if (!user.isGuest && isFirebaseConfigured) {
-        try {
-          await saveCloudUserData(uid, sanitizePayload(chosen));
-          set({ syncStatus: 'synced', lastSyncedAt: Date.now() });
-        } catch {
-          // Will sync on next edit
-        }
-      }
-    }
+    const initial = localData || createInitialAppState();
+    const initialSubjects = mergeHardcodedSem4Subjects(initial.subjects || []);
 
-    const mergedSubjects = mergeHardcodedSem4Subjects(chosen.subjects || []);
-
+    // Immediately unblock UI with local/default state; never stall on network
     set({
-      activeSemesterId: chosen.activeSemesterId || 'sem-4',
-      semesters: chosen.semesters || createInitialAppState().semesters,
-      subjects: mergedSubjects,
-      logs: chosen.logs || [],
-      activityLog: chosen.activityLog || [],
-      timetable: chosen.timetable || [],
+      activeSemesterId: initial.activeSemesterId || 'sem-4',
+      semesters: initial.semesters || createInitialAppState().semesters,
+      subjects: initialSubjects,
+      logs: initial.logs || [],
+      activityLog: initial.activityLog || [],
+      timetable: initial.timetable || [],
       settings: {
         ...createInitialAppState().settings,
-        ...(chosen.settings || {}),
+        ...(initial.settings || {}),
       },
-      updatedAtMs: chosen.updatedAtMs || Date.now(),
+      updatedAtMs: initial.updatedAtMs || Date.now(),
       hydrating: false,
     });
+
+    if (!localData) {
+      writeLocalState(uid, sanitizePayload(get()));
+    }
+
+    if (user.isGuest || !isFirebaseConfigured) {
+      set({ syncStatus: 'offline' });
+      return;
+    }
+
+    // Background cloud reconciliation
+    try {
+      set({ syncStatus: 'syncing', syncError: null });
+      const cloudData = await loadCloudUserData(uid);
+      const localMs = localData?.updatedAtMs || 0;
+      const cloudMs = cloudData?.updatedAtMs || 0;
+
+      if (cloudData && (!localData || cloudMs >= localMs)) {
+        const mergedSubjects = mergeHardcodedSem4Subjects(cloudData.subjects || []);
+        const reconciled = {
+          activeSemesterId: cloudData.activeSemesterId || 'sem-4',
+          semesters: cloudData.semesters || createInitialAppState().semesters,
+          subjects: mergedSubjects,
+          logs: cloudData.logs || [],
+          activityLog: cloudData.activityLog || [],
+          timetable: cloudData.timetable || [],
+          settings: {
+            ...createInitialAppState().settings,
+            ...(cloudData.settings || {}),
+          },
+          updatedAtMs: cloudMs || Date.now(),
+        };
+        await writeLocalState(uid, reconciled);
+        set({ ...reconciled, syncStatus: 'synced', lastSyncedAt: Date.now() });
+      } else {
+        await saveCloudUserData(uid, sanitizePayload(get()));
+        set({ syncStatus: 'synced', lastSyncedAt: Date.now() });
+      }
+    } catch (err) {
+      set({
+        syncStatus: navigator.onLine ? 'error' : 'offline',
+        syncError: err?.message || 'Cloud sync paused (using local data)',
+      });
+    }
   },
 
   persistState: () => {
