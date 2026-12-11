@@ -1,7 +1,7 @@
 export const TIMETABLE_META = {
-  college: "MES's Pillai College of Engineering, New Panvel",
+  college: "MES's Pillai University, School of Engineering, New Panvel",
   division: 'SY COMPUTER-D',
-  term: 'Even Sem A.Y. 2026-2027 · w.e.f. 7th Dec 2026',
+  term: 'Even Sem A.Y. 2026-2027 · w.e.f. 12th Dec 2026',
   facultyHeading: 'Department of Computer Engineering · SY EVEN SEM IV',
 };
 
@@ -91,7 +91,7 @@ export const SY_TIMETABLE = {
       batches: [
         { batch: 'D1', subject: 'AM-IV Tuts', type: 'TUT', faculty: 'An.N', room: 'R-203' },
         { batch: 'D2', subject: 'DAA-LAB', type: 'LAB', faculty: 'PPR', room: 'R-101 A' },
-        { batch: 'D3', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 A' },
+        { batch: 'D3', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 C' },
       ],
     },
     { id: 'mon-4', time: '2:00 – 3:00 PM', subject: 'BREAK', type: 'BREAK' },
@@ -123,7 +123,7 @@ export const SY_TIMETABLE = {
       time: '2:00 – 4:00 PM',
       type: 'BATCH',
       batches: [
-        { batch: 'D1', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 A' },
+        { batch: 'D1', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 B' },
         { batch: 'D2', subject: 'WP-LAB', type: 'LAB', faculty: 'BSP', room: 'S-205' },
         { batch: 'D3', subject: 'AM-IV Tuts', type: 'TUT', faculty: 'SAB', room: 'R-203' },
       ],
@@ -149,7 +149,7 @@ export const SY_TIMETABLE = {
       type: 'BATCH',
       batches: [
         { batch: 'D1', subject: 'DAA-LAB', type: 'LAB', faculty: 'JPC', room: 'R-101 A' },
-        { batch: 'D2', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 A' },
+        { batch: 'D2', subject: 'OS-LAB', type: 'LAB', faculty: 'ADM', room: 'S-103 C' },
         { batch: 'D3', subject: 'WP-LAB', type: 'LAB', faculty: 'PPR', room: 'S-206' },
       ],
     },
@@ -167,14 +167,14 @@ export const SY_TIMETABLE = {
       time: '11:00 – 12:00',
       type: 'SAT_SPLIT',
       odd: { subject: 'OS', type: 'TH', faculty: 'ADM', room: 'J 504' },
-      even: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-103 A, B, C' },
+      even: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-207, S-208' },
     },
     {
       id: 'sat-3',
       time: '12:00 – 1:00 PM',
       type: 'SAT_SPLIT',
-      odd: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-103 A, B, C' },
-      even: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-103 A, B, C' },
+      odd: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-207, S-208' },
+      even: { subject: 'Placement Activity', type: 'ACT', faculty: 'Placement', room: 'S-207, S-208' },
     },
     { id: 'sat-4', time: '1:00 – 2:00 PM', subject: 'BREAK', type: 'BREAK' },
     { id: 'sat-5', time: '2:00 – 4:00 PM', subject: 'Student Chapter Activity', type: 'ACT', faculty: 'Activity', room: 'Campus' },
